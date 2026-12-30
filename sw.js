@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trodat-stamp-pdf-v5';
+const CACHE_NAME = 'trodat-stamp-pdf-v6';
 const ASSETS = [
   './',
   './index.html',
