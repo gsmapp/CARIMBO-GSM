@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Trodat Stamp PDF Studio — PWA</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#e2003c" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="icons/icon-192.png" />
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- PDF.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- pdf-lib -->
+  <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <!-- Google Identity Services (OAuth 2.0) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <style>
+    body { background: #0f172a; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; overscroll-behavior: none; }
+    .pdf-stage { position: relative; display: inline-block; box-shadow: 0 20px 50px rgba(0,0,0,0.6); background: #fff; user-select: none; -webkit-user-select: none; }
+    .stamp-overlay {
+      position: absolute;
+      cursor: move;
+      transform-origin: center center;
+      border: 2px dashed rgba(226, 0, 60, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      touch-action: none; /* CRÍTICO: Permite arrastar no celular sem rolar a página */
+    }
+    .stamp-overlay.active {
+      border: 2px solid #e2003c;
+      box-shadow: 0 0 0 4px rgba(226, 0, 60, 0.25);
+      z-index: 30;
+    }
+    .stamp-handle {
+      position: absolute;
+      width: 24px; /* Maior para facilitar toque no celular */
+      height: 24px;
+      background: #e2003c;
+      border: 3px solid #fff;
+      border-radius: 50%;
+      touch-action: none;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.4);
+    }
+    .handle-resize { right: -12px; bottom: -12px; cursor: nwse-resize; }
+    .handle-rotate { top: -38px; left: 50%; transform: translateX(-50%); cursor: grab; background: #005ea8; }
+    .handle-rotate::after {
+      content: ''; position: absolute; width: 2px; height: 22px; background: #005ea8; top: 20px; left: 8px;
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #1e293b; }
+    ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+  </style>
+</head>
+<body class="h-[100dvh] flex flex-col overflow-hidden">
+
+  <!-- Header -->
+  <header class="h-14 bg-slate-900 border-b border-slate-700 px-3 sm:px-4 flex items-center justify-between shrink-0 z-40">
+    <div class="flex items-center gap-2">
+      <!-- Botão Menu Mobile -->
+      <button id="btnToggleSidebar" class="lg:hidden bg-slate-800 hover:bg-slate-700 text-white p-2 rounded-lg border border-slate-600 text-sm" title="Abrir menu de carimbos">
+        ☰
+      </button>
+      <div class="w-8 h-8 rounded-lg bg-[#e2003c] flex items-center justify-center font-bold text-white shadow shrink-0">T</div>
+      <div class="hidden sm:block">
+        <h1 class="font-bold text-sm leading-tight">Trodat Stamp PDF Studio</h1>
+        <p class="text-[11px] text-slate-400">PWA • CA_Trodat • Google Drive</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <label class="cursor-pointer bg-slate-800 hover:bg-slate-700 text-xs px-2.5 sm:px-3 py-2 rounded-lg border border-slate-600 transition flex items-center gap-1.5">
+        📄 <span class="hidden sm:inline">Subir PDF</span><span class="sm:hidden">PDF</span>
+        <input type="file" id="pdfInput" accept="application/pdf" class="hidden" />
+      </label>
+      <button id="btnDownload" disabled class="bg-[#e2003c] hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold px-3 sm:px-4 py-2 rounded-lg transition shadow flex items-center gap-1">
+        ⬇️ <span class="hidden sm:inline">Baixar PDF</span>
+      </button>
+      <button id="btnSaveDrive" disabled class="bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-semibold px-3 py-2 rounded-lg transition shadow flex items-center gap-1" title="Salvar PDF carimbado no Google Drive">
+        ☁️ <span class="hidden md:inline">Salvar no Drive</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="flex flex-1 overflow-hidden relative">
+
+    <!-- Backdrop Mobile -->
+    <div id="sidebarBackdrop" class="fixed inset-0 bg-black/60 z-30 hidden lg:hidden"></div>
+
+    <!-- Left Sidebar (Drawer no Mobile / Fixo no Desktop) -->
+    <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-[85vw] max-w-xs lg:w-80 bg-slate-900 border-r border-slate-700 flex flex-col shrink-0 transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-in-out">
+      <!-- Tabs -->
+      <div class="grid grid-cols-3 border-b border-slate-700 text-xs font-medium shrink-0">
+        <button data-tab="catalog" class="tab-btn py-3 border-b-2 border-[#e2003c] text-white">Carimbos</button>
+        <button data-tab="custom" class="tab-btn py-3 border-b-2 border-transparent text-slate-400 hover:text-white">Imagem/Ass.</button>
+        <button data-tab="drive" class="tab-btn py-3 border-b-2 border-transparent text-slate-400 hover:text-white">Google Drive</button>
+      </div>
+
+      <!-- Tab: Catálogo Trodat -->
+      <div id="tab-catalog" class="tab-panel p-3 overflow-y-auto flex-1 space-y-4">
+        <div class="space-y-2">
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Formato</label>
+          <select id="filterShape" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs">
+            <option value="all">Todos os formatos</option>
+            <option value="rect">Retangular</option>
+            <option value="square">Quadrado</option>
+            <option value="round">Redondo (Ø)</option>
+            <option value="oval">Oval</option>
+          </select>
+
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block pt-1">Linha / Modelo</label>
+          <select id="filterLine" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs">
+            <option value="all">Todas as linhas</option>
+            <option value="Printy 4.0">Printy 4.0</option>
+            <option value="Professional 4.0">Professional 4.0</option>
+            <option value="Pocket/Mobile">Pocket / Mobile Printy</option>
+            <option value="Classic">Classic / Datador</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-1.5">Cor da Tinta (MCI Trodat)</label>
+          <div id="colorPalette" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Texto / Ação</label>
+          <input type="text" id="stampText" value="RECEBIDO" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs" placeholder="Ex: PAGO, CONFERIDO..." />
+          <div class="flex items-center gap-2 text-xs pt-1">
+            <input type="checkbox" id="stampIncludeDate" checked class="accent-[#e2003c] w-4 h-4" />
+            <label for="stampIncludeDate">Incluir data de hoje</label>
+          </div>
+        </div>
+
+        <div>
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-2">Modelos Disponíveis</label>
+          <div id="catalogList" class="space-y-2 pb-6"></div>
+        </div>
+      </div>
+
+      <!-- Tab: Upload de Imagem / Assinatura -->
+      <div id="tab-custom" class="tab-panel hidden p-3 overflow-y-auto flex-1 space-y-4">
+        <p class="text-xs text-slate-300">Suba uma imagem (logo, carimbo escaneado ou assinatura em PNG/JPG) e aplique a cor desejada.</p>
+        <label class="block cursor-pointer border-2 border-dashed border-slate-600 hover:border-[#e2003c] rounded-xl p-4 text-center transition">
+          <span class="text-xs text-slate-300 block">📎 Clique para anexar imagem</span>
+          <input type="file" id="imageInput" accept="image/*" class="hidden" />
+        </label>
+
+        <div class="space-y-2">
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block">Tintagem da Imagem</label>
+          <div class="flex items-center gap-2">
+            <input type="checkbox" id="tintImage" class="accent-[#e2003c] w-4 h-4" />
+            <label for="tintImage" class="text-xs">Aplicar cor selecionada (MCI)</label>
+          </div>
+          <p class="text-[11px] text-slate-400">Dica: Ideal para transformar assinaturas pretas em azul ou vermelho.</p>
+        </div>
+
+        <div>
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-2">Imagens Salvas</label>
+          <div id="savedImagesList" class="grid grid-cols-2 gap-2"></div>
+        </div>
+      </div>
+
+      <!-- Tab: Google Drive -->
+      <div id="tab-drive" class="tab-panel hidden p-3 overflow-y-auto flex-1 space-y-3">
+        <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-2.5 text-[11px] text-slate-300 leading-relaxed">
+          Conecte sua conta <strong>Google Drive</strong> para <strong>puxar PDFs</strong> diretamente da nuvem e <strong>salvar os PDFs carimbados</strong>.
+        </div>
+
+        <div>
+          <label class="text-[11px] text-slate-400 block mb-1">Google OAuth Client ID</label>
+          <input type="text" id="gdriveClientId" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs" placeholder="123456-abc.apps.googleusercontent.com" />
+        </div>
+
+        <button id="btnConnectDrive" class="w-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold py-2.5 rounded-lg transition shadow">
+          🔐 Conectar ao Google Drive
+        </button>
+
+        <p id="driveStatus" class="text-[11px] text-slate-400 text-center">Status: Desconectado</p>
+
+        <div class="pt-2 border-t border-slate-700 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Meus PDFs no Drive</span>
+            <button id="btnRefreshDrive" class="text-xs text-blue-400 hover:text-blue-300 disabled:opacity-40" disabled>↻ Atualizar</button>
+          </div>
+          <div id="driveFilesList" class="space-y-1.5 max-h-60 overflow-y-auto">
+            <p class="text-[11px] text-slate-500 text-center py-4">Conecte sua conta para listar arquivos.</p>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Canvas Area -->
+    <main class="flex-1 flex flex-col bg-slate-950 overflow-hidden w-full">
+      <!-- Page & Active Stamp Toolbar -->
+      <div class="min-h-[44px] bg-slate-900/90 border-b border-slate-800 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+        <div class="flex items-center gap-2">
+          <button id="prevPage" class="px-2.5 py-1 bg-slate-800 rounded hover:bg-slate-700 disabled:opacity-30">◀</button>
+          <span id="pageInfo" class="text-slate-300 text-[11px] sm:text-xs">Nenhum PDF carregado</span>
+          <button id="nextPage" class="px-2.5 py-1 bg-slate-800 rounded hover:bg-slate-700 disabled:opacity-30">▶</button>
+        </div>
+
+        <div id="activeControls" class="hidden flex flex-wrap items-center gap-2 sm:gap-3">
+          <label class="flex items-center gap-1.5">
+            <span class="text-slate-400 text-[11px]">Tam:</span>
+            <input type="range" id="ctrlWidth" min="40" max="450" value="180" class="w-20 sm:w-24 accent-[#e2003c]" />
+            <span id="valWidth" class="w-9 text-right font-mono text-[11px]">180</span>
+          </label>
+          <label class="flex items-center gap-1.5">
+            <span class="text-slate-400 text-[11px]">Girar:</span>
+            <input type="range" id="ctrlRotate" min="-180" max="180" value="0" class="w-20 sm:w-24 accent-[#005ea8]" />
+            <span id="valRotate" class="w-8 text-right font-mono text-[11px]">0°</span>
+          </label>
+          <button id="btnDeleteStamp" class="bg-red-900/70 hover:bg-red-700 text-red-100 px-2 py-1 rounded text-[11px]">🗑️</button>
+        </div>
+      </div>
+
+      <!-- PDF Viewport -->
+      <div class="flex-1 overflow-auto flex items-start justify-center p-3 sm:p-6">
+        <div id="emptyState" class="text-center mt-20 px-4 space-y-2 text-slate-400">
+          <div class="text-5xl">📄</div>
+          <p class="text-sm font-medium text-slate-300">Suba um arquivo PDF ou puxe do Google Drive</p>
+          <p class="text-xs">No celular, toque no ícone <strong>☰</strong> para escolher um carimbo ou assinatura.</p>
+        </div>
+
+        <div id="pdfStage" class="pdf-stage hidden">
+          <canvas id="pdfCanvas"></canvas>
+          <div id="overlayLayer" class="absolute inset-0"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    // Registro do Service Worker (PWA)
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(console.error);
+    }
+
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const TRODAT_COLORS = [
+      { name: 'Preto', hex: '#000000' },
+      { name: 'Vermelho', hex: '#e2003c' },
+      { name: 'Azul', hex: '#005ea8' },
+      { name: 'Verde', hex: '#009a85' },
+      { name: 'Violeta', hex: '#383790' },
+      { name: 'Laranja Intenso', hex: '#ea650d' },
+      { name: 'Vermelho Carmin', hex: '#cd0039' },
+      { name: 'Azul Celeste', hex: '#008cd0' },
+      { name: 'Cinzento-Esquilo', hex: '#868e93' },
+      { name: 'Púrpura', hex: '#c5007b' }
+    ];
+
+    const TRODAT_CATALOG = [
+      { id: '4910', name: 'Printy 4910', line: 'Printy 4.0', shape: 'rect', w: 26, h: 9, desc: 'Compacto p/ texto curto' },
+      { id: '4912', name: 'Printy 4912', line: 'Printy 4.0', shape: 'rect', w: 47, h: 18, desc: 'Mais vendido • 4 linhas' },
+      { id: '4913', name: 'Printy 4913', line: 'Printy 4.0', shape: 'rect', w: 58, h: 22, desc: 'Corporativo • 5 linhas' },
+      { id: '4924', name: 'Printy 4924', line: 'Printy 4.0', shape: 'square', w: 40, h: 40, desc: 'Quadrado p/ logos' },
+      { id: '4638', name: 'Printy 4638', line: 'Printy 4.0', shape: 'round', w: 38, h: 38, desc: 'Selo redondo Ø38 mm' },
+      { id: '4642', name: 'Printy 4642', line: 'Printy 4.0', shape: 'round', w: 42, h: 42, desc: 'Selo redondo Ø42 mm' },
+      { id: '44055', name: 'Printy 44055', line: 'Printy 4.0', shape: 'oval', w: 55, h: 35, desc: 'Oval institucional' },
+      { id: '5204', name: 'Professional 5204', line: 'Professional 4.0', shape: 'rect', w: 56, h: 26, desc: 'Aço inox • Alto uso' },
+      { id: '5460', name: 'Professional 5460/L', line: 'Professional 4.0', shape: 'rect', w: 56, h: 33, desc: 'Datador + Texto' },
+      { id: '5208', name: 'Professional 5208', line: 'Professional 4.0', shape: 'rect', w: 68, h: 47, desc: 'Grande • Relatórios' },
+      { id: '9512', name: 'Pocket Printy 9512', line: 'Pocket/Mobile', shape: 'rect', w: 47, h: 18, desc: 'Portátil deslizante' },
+      { id: '9430', name: 'Mobile Printy 9430', line: 'Pocket/Mobile', shape: 'square', w: 30, h: 30, desc: 'Quadrado de bolso' },
+      { id: '2910', name: 'Classic 2910/U24', line: 'Classic', shape: 'round', w: 50, h: 50, desc: 'Datador com relógio 24h' }
+    ];
+
+    let state = {
+      selectedColor: '#005ea8',
+      pdfDoc: null,
+      pdfBytes: null,
+      pdfName: 'documento_carimbado.pdf',
+      currentPage: 1,
+      totalPages: 0,
+      scale: 1.5,
+      stamps: [],
+      activeStampId: null,
+      savedImages: JSON.parse(localStorage.getItem('trodat_saved_images') || '[]'),
+      driveAccessToken: null
+    };
+
+    // Drawer Responsivo (Mobile)
+    const sidebar = document.getElementById('sidebar');
+    const backdrop = document.getElementById('sidebarBackdrop');
+    function openSidebar() { sidebar.classList.remove('-translate-x-full'); backdrop.classList.remove('hidden'); }
+    function closeSidebar() { sidebar.classList.add('-translate-x-full'); backdrop.classList.add('hidden'); }
+    document.getElementById('btnToggleSidebar').onclick = () => {
+      if (sidebar.classList.contains('-translate-x-full')) openSidebar(); else closeSidebar();
+    };
+    backdrop.onclick = closeSidebar;
+
+    // Paleta de Cores
+    const paletteEl = document.getElementById('colorPalette');
+    TRODAT_COLORS.forEach(c => {
+      const btn = document.createElement('button');
+      btn.title = c.name;
+      btn.className = 'w-7 h-7 rounded-full border-2 transition transform hover:scale-110 ' + (c.hex === state.selectedColor ? 'border-white scale-110' : 'border-slate-600');
+      btn.style.backgroundColor = c.hex;
+      btn.onclick = () => {
+        state.selectedColor = c.hex;
+        document.querySelectorAll('#colorPalette button').forEach(b => b.classList.remove('border-white', 'scale-110'));
+        btn.classList.add('border-white', 'scale-110');
+      };
+      paletteEl.appendChild(btn);
+    });
+
+    // Tabs
+    document.querySelectorAll('.tab-btn').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.tab-btn').forEach(b => { b.classList.remove('border-[#e2003c]', 'text-white'); b.classList.add('border-transparent', 'text-slate-400'); });
+        btn.classList.add('border-[#e2003c]', 'text-white'); btn.classList.remove('border-transparent', 'text-slate-400');
+        document.querySelectorAll('.tab-panel').forEach(p => p.classList.add('hidden'));
+        document.getElementById('tab-' + btn.dataset.tab).classList.remove('hidden');
+      };
+    });
+
+    // Catálogo
+    function renderCatalog() {
+      const shape = document.getElementById('filterShape').value;
+      const line = document.getElementById('filterLine').value;
+      const list = document.getElementById('catalogList');
+      list.innerHTML = '';
+
+      TRODAT_CATALOG
+        .filter(item => (shape === 'all' || item.shape === shape) && (line === 'all' || item.line === line))
+        .forEach(item => {
+          const card = document.createElement('button');
+          card.className = 'w-full text-left bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg p-2.5 transition flex items-center justify-between';
+          card.innerHTML = `
+            <div>
+              <div class="text-xs font-semibold text-white">${item.name}</div>
+              <div class="text-[10px] text-slate-400">${item.line} • ${item.shape === 'round' ? 'Ø'+item.w : item.w+'×'+item.h} mm</div>
+              <div class="text-[10px] text-slate-500">${item.desc}</div>
+            </div>
+            <span class="text-xs bg-slate-900 px-2 py-1 rounded text-[#e2003c] font-bold">+</span>
+          `;
+          card.onclick = () => { addTrodatStamp(item); if (window.innerWidth < 1024) closeSidebar(); };
+          list.appendChild(card);
+        });
+    }
+    document.getElementById('filterShape').onchange = renderCatalog;
+    document.getElementById('filterLine').onchange = renderCatalog;
+    renderCatalog();
+
+    function generateTrodatStampImage(item) {
+      const canvas = document.createElement('canvas');
+      const pxPerMm = 7;
+      canvas.width = item.w * pxPerMm;
+      canvas.height = item.h * pxPerMm;
+      const ctx = canvas.getContext('2d');
+      const color = state.selectedColor;
+      const text = (document.getElementById('stampText').value || 'APROVADO').toUpperCase();
+      const showDate = document.getElementById('stampIncludeDate').checked;
+      const dateStr = new Date().toLocaleDateString('pt-BR');
+
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = 6;
+      const pad = 10;
+
+      if (item.shape === 'round') {
+        ctx.beginPath();
+        ctx.arc(canvas.width/2, canvas.height/2, (canvas.width/2)-pad, 0, Math.PI*2);
+        ctx.stroke();
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(canvas.width/2, canvas.height/2, (canvas.width/2)-pad-10, 0, Math.PI*2);
+        ctx.stroke();
+      } else if (item.shape === 'oval') {
+        ctx.beginPath();
+        ctx.ellipse(canvas.width/2, canvas.height/2, (canvas.width/2)-pad, (canvas.height/2)-pad, 0, 0, Math.PI*2);
+        ctx.stroke();
+      } else {
+        ctx.strokeRect(pad, pad, canvas.width - pad*2, canvas.height - pad*2);
+        ctx.lineWidth = 2;
+        ctx.strokeRect(pad+6, pad+6, canvas.width - (pad+6)*2, canvas.height - (pad+6)*2);
+      }
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const baseSize = Math.max(18, Math.min(canvas.width * 0.14, canvas.height * 0.32));
+      ctx.font = `bold ${baseSize}px sans-serif`;
+      ctx.fillText(text, canvas.width/2, showDate ? canvas.height * 0.42 : canvas.height * 0.5);
+
+      if (showDate) {
+        ctx.font = `600 ${Math.max(12, baseSize * 0.55)}px monospace`;
+        ctx.fillText(dateStr, canvas.width/2, canvas.height * 0.68);
+      }
+      return { dataUrl: canvas.toDataURL('image/png'), width: item.w * 3.8, height: item.h * 3.8 };
+    }
+
+    function addTrodatStamp(item) {
+      if (!state.pdfDoc) return alert('Suba um arquivo PDF primeiro.');
+      const img = generateTrodatStampImage(item);
+      createStampOnCanvas(img.dataUrl, img.width, img.height);
+    }
+
+    function createStampOnCanvas(dataUrl, w, h) {
+      const id = 'stamp_' + Date.now();
+      state.stamps.push({ id, page: state.currentPage, dataUrl, x: 40, y: 40, width: w, height: h, rotation: 0 });
+      state.activeStampId = id;
+      renderOverlays();
+    }
+
+    // Imagens / Assinaturas
+    document.getElementById('imageInput').onchange = (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const rawUrl = ev.target.result;
+        const applyTint = document.getElementById('tintImage').checked;
+        if (applyTint) {
+          tintImageDataUrl(rawUrl, state.selectedColor, (tintedUrl) => saveAndAddImage(file.name, tintedUrl));
+        } else {
+          saveAndAddImage(file.name, rawUrl);
+        }
+      };
+      reader.readAsDataURL(file);
+    };
+
+    function tintImageDataUrl(url, hexColor, cb) {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = img.width; c.height = img.height;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        ctx.globalCompositeOperation = 'source-in';
+        ctx.fillStyle = hexColor;
+        ctx.fillRect(0, 0, c.width, c.height);
+        cb(c.toDataURL('image/png'));
+      };
+      img.src = url;
+    }
+
+    function saveAndAddImage(name, dataUrl) {
+      state.savedImages.unshift({ name, dataUrl });
+      localStorage.setItem('trodat_saved_images', JSON.stringify(state.savedImages.slice(0, 20)));
+      renderSavedImages();
+      if (state.pdfDoc) {
+        createStampOnCanvas(dataUrl, 160, 80);
+        if (window.innerWidth < 1024) closeSidebar();
+      }
+    }
+
+    function renderSavedImages() {
+      const container = document.getElementById('savedImagesList');
+      container.innerHTML = '';
+      state.savedImages.forEach(item => {
+        const div = document.createElement('button');
+        div.className = 'bg-white rounded p-1 border border-slate-600 hover:border-[#e2003c] h-16 flex items-center justify-center overflow-hidden';
+        div.innerHTML = `<img src="${item.dataUrl}" class="max-h-full max-w-full object-contain" title="${item.name}"/>`;
+        div.onclick = () => {
+          if (!state.pdfDoc) return alert('Suba um PDF primeiro.');
+          createStampOnCanvas(item.dataUrl, 160, 80);
+          if (window.innerWidth < 1024) closeSidebar();
+        };
+        container.appendChild(div);
+      });
+    }
+    renderSavedImages();
+
+    // Carregar PDF (Local ou Drive)
+    async function loadPdfFromBytes(bytes, name = 'documento.pdf') {
+      state.pdfBytes = new Uint8Array(bytes);
+      state.pdfName = name;
+      state.pdfDoc = await pdfjsLib.getDocument({ data: state.pdfBytes.slice() }).promise;
+      state.totalPages = state.pdfDoc.numPages;
+      state.currentPage = 1;
+      state.stamps = [];
+      document.getElementById('emptyState').classList.add('hidden');
+      document.getElementById('pdfStage').classList.remove('hidden');
+      document.getElementById('btnDownload').disabled = false;
+      document.getElementById('btnSaveDrive').disabled = false;
+      renderPage();
+    }
+
+    document.getElementById('pdfInput').onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const buf = await file.arrayBuffer();
+      await loadPdfFromBytes(buf, file.name);
+    };
+
+    async function renderPage() {
+      const page = await state.pdfDoc.getPage(state.currentPage);
+      const viewport = page.getViewport({ scale: state.scale });
+      const canvas = document.getElementById('pdfCanvas');
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      document.getElementById('pageInfo').textContent = `Pág. ${state.currentPage}/${state.totalPages}`;
+      document.getElementById('prevPage').disabled = state.currentPage <= 1;
+      document.getElementById('nextPage').disabled = state.currentPage >= state.totalPages;
+      renderOverlays();
+    }
+
+    document.getElementById('prevPage').onclick = () => { if (state.currentPage > 1) { state.currentPage--; renderPage(); } };
+    document.getElementById('nextPage').onclick = () => { if (state.currentPage < state.totalPages) { state.currentPage++; renderPage(); } };
+
+    // Desselecionar ao clicar fora do carimbo
+    document.getElementById('overlayLayer').addEventListener('pointerdown', (e) => {
+      if (e.target.id === 'overlayLayer') {
+        state.activeStampId = null;
+        renderOverlays();
+      }
+    });
+
+    // Overlays com POINTER EVENTS (Funciona no Mouse E no Celular/Touch!)
+    function renderOverlays() {
+      const layer = document.getElementById('overlayLayer');
+      layer.innerHTML = '';
+      const active = state.stamps.find(s => s.id === state.activeStampId && s.page === state.currentPage);
+      const ctrlBox = document.getElementById('activeControls');
+      if (active) {
+        ctrlBox.classList.remove('hidden');
+        document.getElementById('ctrlWidth').value = Math.round(active.width);
+        document.getElementById('valWidth').textContent = Math.round(active.width);
+        document.getElementById('ctrlRotate').value = Math.round(active.rotation);
+        document.getElementById('valRotate').textContent = Math.round(active.rotation) + '°';
+      } else {
+        ctrlBox.classList.add('hidden');
+      }
+
+      state.stamps.filter(s => s.page === state.currentPage).forEach(s => {
+        const el = document.createElement('div');
+        el.className = 'stamp-overlay' + (s.id === state.activeStampId ? ' active' : '');
+        el.style.left = s.x + 'px';
+        el.style.top = s.y + 'px';
+        el.style.width = s.width + 'px';
+        el.style.height = s.height + 'px';
+        el.style.transform = `rotate(${s.rotation}deg)`;
+
+        const img = document.createElement('img');
+        img.src = s.dataUrl;
+        img.className = 'w-full h-full object-contain pointer-events-none select-none';
+        img.draggable = false;
+        el.appendChild(img);
+
+        if (s.id === state.activeStampId) {
+          const rh = document.createElement('div');
+          rh.className = 'stamp-handle handle-resize';
+          rh.addEventListener('pointerdown', (e) => startResize(e, s, el));
+          el.appendChild(rh);
+
+          const rot = document.createElement('div');
+          rot.className = 'stamp-handle handle-rotate';
+          rot.addEventListener('pointerdown', (e) => startRotate(e, s, el));
+          el.appendChild(rot);
+        }
+
+        // Arrastar com Mouse ou Toque (Pointer Events)
+        el.addEventListener('pointerdown', (e) => {
+          if (e.target.classList.contains('stamp-handle')) return;
+          e.stopPropagation();
+          e.preventDefault();
+          state.activeStampId = s.id;
+
+          const startX = e.clientX - s.x;
+          const startY = e.clientY - s.y;
+
+          const onMove = (ev) => {
+            s.x = ev.clientX - startX;
+            s.y = ev.clientY - startY;
+            el.style.left = s.x + 'px';
+            el.style.top = s.y + 'px';
+          };
+
+          const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            window.removeEventListener('pointercancel', onUp);
+            renderOverlays();
+          };
+
+          window.addEventListener('pointermove', onMove);
+          window.addEventListener('pointerup', onUp);
+          window.addEventListener('pointercancel', onUp);
+        });
+
+        layer.appendChild(el);
+      });
+    }
+
+    function startResize(e, s, el) {
+      e.stopPropagation();
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = s.width;
+      const ratio = s.height / s.width;
+
+      const onMove = (ev) => {
+        s.width = Math.max(40, startW + (ev.clientX - startX));
+        s.height = s.width * ratio;
+        el.style.width = s.width + 'px';
+        el.style.height = s.height + 'px';
+        document.getElementById('ctrlWidth').value = Math.round(s.width);
+        document.getElementById('valWidth').textContent = Math.round(s.width);
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    }
+
+    function startRotate(e, s, el) {
+      e.stopPropagation();
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+
+      const onMove = (ev) => {
+        const angle = Math.atan2(ev.clientY - cy, ev.clientX - cx) * (180 / Math.PI) + 90;
+        s.rotation = Math.round(angle);
+        el.style.transform = `rotate(${s.rotation}deg)`;
+        document.getElementById('ctrlRotate').value = s.rotation;
+        document.getElementById('valRotate').textContent = s.rotation + '°';
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    }
+
+    // Sliders
+    document.getElementById('ctrlWidth').oninput = (e) => {
+      const s = state.stamps.find(x => x.id === state.activeStampId);
+      if (!s) return;
+      const ratio = s.height / s.width;
+      s.width = parseFloat(e.target.value);
+      s.height = s.width * ratio;
+      renderOverlays();
+    };
+    document.getElementById('ctrlRotate').oninput = (e) => {
+      const s = state.stamps.find(x => x.id === state.activeStampId);
+      if (!s) return;
+      s.rotation = parseFloat(e.target.value);
+      renderOverlays();
+    };
+    document.getElementById('btnDeleteStamp').onclick = () => {
+      state.stamps = state.stamps.filter(x => x.id !== state.activeStampId);
+      state.activeStampId = null;
+      renderOverlays();
+    };
+
+    // Gerar bytes finais do PDF com pdf-lib
+    async function buildStampedPdfBytes() {
+      const { PDFDocument, degrees } = PDFLib;
+      const pdfDoc = await PDFDocument.load(state.pdfBytes);
+      const pages = pdfDoc.getPages();
+      const canvas = document.getElementById('pdfCanvas');
+
+      for (const s of state.stamps) {
+        const page = pages[s.page - 1];
+        const { width: pW, height: pH } = page.getSize();
+        const scaleX = pW / canvas.width;
+        const scaleY = pH / canvas.height;
+
+        const pngImage = await pdfDoc.embedPng(s.dataUrl);
+        const w = s.width * scaleX;
+        const h = s.height * scaleY;
+        const x = s.x * scaleX;
+        const y = pH - (s.y * scaleY) - h;
+
+        page.drawImage(pngImage, {
+          x,
+          y,
+          width: w,
+          height: h,
+          rotate: degrees(-s.rotation)
+        });
+      }
+      return await pdfDoc.save();
+    }
+
+    // Download Local
+    document.getElementById('btnDownload').onclick = async () => {
+      const outBytes = await buildStampedPdfBytes();
+      const blob = new Blob([outBytes], { type: 'application/pdf' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'carimbado_' + state.pdfName;
+      a.click();
+    };
+
+    // =========================================================================
+    // INTEGRAÇÃO GOOGLE DRIVE (OAuth 2.0 + Listar + Baixar + Salvar PDFs)
+    // =========================================================================
+    const savedClientId = localStorage.getItem('trodat_gdrive_client_id') || '';
+    if (savedClientId) document.getElementById('gdriveClientId').value = savedClientId;
+
+    document.getElementById('btnConnectDrive').onclick = () => {
+      const clientId = document.getElementById('gdriveClientId').value.trim();
+      if (!clientId) return alert('Informe o seu Google OAuth Client ID.');
+      localStorage.setItem('trodat_gdrive_client_id', clientId);
+
+      if (!window.google || !google.accounts || !google.accounts.oauth2) {
+        return alert('Biblioteca Google Identity ainda está carregando. Tente novamente em 2 segundos.');
+      }
+
+      const tokenClient = google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly',
+        callback: (resp) => {
+          if (resp.error) {
+            document.getElementById('driveStatus').textContent = 'Erro: ' + resp.error;
+            return;
+          }
+          state.driveAccessToken = resp.access_token;
+          document.getElementById('driveStatus').textContent = 'Status: Conectado ao Google Drive ✅';
+          document.getElementById('btnRefreshDrive').disabled = false;
+          listDrivePdfs();
+        }
+      });
+      tokenClient.requestAccessToken({ prompt: 'consent' });
+    };
+
+    document.getElementById('btnRefreshDrive').onclick = listDrivePdfs;
+
+    async function listDrivePdfs() {
+      if (!state.driveAccessToken) return;
+      const listEl = document.getElementById('driveFilesList');
+      listEl.innerHTML = '<p class="text-[11px] text-slate-400 text-center py-3">Carregando PDFs...</p>';
+
+      const q = encodeURIComponent("mimeType='application/pdf' and trashed=false");
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=20&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc`, {
+        headers: { Authorization: 'Bearer ' + state.driveAccessToken }
+      });
+
+      if (!res.ok) {
+        listEl.innerHTML = '<p class="text-[11px] text-red-400 text-center py-3">Erro ao listar arquivos.</p>';
+        return;
+      }
+
+      const data = await res.json();
+      if (!data.files || !data.files.length) {
+        listEl.innerHTML = '<p class="text-[11px] text-slate-500 text-center py-3">Nenhum PDF encontrado no seu Drive.</p>';
+        return;
+      }
+
+      listEl.innerHTML = '';
+      data.files.forEach(file => {
+        const btn = document.createElement('button');
+        btn.className = 'w-full text-left bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg p-2 transition flex items-center justify-between gap-2';
+        btn.innerHTML = `<span class="text-xs text-slate-200 truncate">📄 ${file.name}</span><span class="text-[10px] text-blue-400 shrink-0">Abrir</span>`;
+        btn.onclick = () => downloadPdfFromDrive(file.id, file.name);
+        listEl.appendChild(btn);
+      });
+    }
+
+    async function downloadPdfFromDrive(fileId, fileName) {
+      document.getElementById('driveStatus').textContent = 'Baixando ' + fileName + '...';
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+        headers: { Authorization: 'Bearer ' + state.driveAccessToken }
+      });
+      if (!res.ok) {
+        document.getElementById('driveStatus').textContent = 'Erro ao baixar do Drive.';
+        return;
+      }
+      const buf = await res.arrayBuffer();
+      await loadPdfFromBytes(buf, fileName);
+      document.getElementById('driveStatus').textContent = 'Aberto: ' + fileName + ' ✅';
+      if (window.innerWidth < 1024) closeSidebar();
+    }
+
+    // Salvar PDF carimbado diretamente no Google Drive
+    document.getElementById('btnSaveDrive').onclick = async () => {
+      if (!state.driveAccessToken) {
+        openSidebar();
+        document.querySelector('[data-tab="drive"]').click();
+        return alert('Conecte sua conta na aba "Google Drive" primeiro.');
+      }
+      const outBytes = await buildStampedPdfBytes();
+      const metadata = {
+        name: 'carimbado_' + state.pdfName,
+        mimeType: 'application/pdf'
+      };
+      const form = new FormData();
+      form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
+      form.append('file', new Blob([outBytes], { type: 'application/pdf' }));
+
+      document.getElementById('driveStatus').textContent = 'Enviando para o Drive...';
+      const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + state.driveAccessToken },
+        body: form
+      });
+
+      if (res.ok) {
+        alert('PDF carimbado salvo no seu Google Drive com sucesso!');
+        document.getElementById('driveStatus').textContent = 'Salvo no Drive com sucesso ✅';
+        listDrivePdfs();
+      } else {
+        alert('Erro ao salvar no Google Drive.');
+        document.getElementById('driveStatus').textContent = 'Erro ao enviar para o Drive.';
+      }
+    };
+  </script>
+</body>
+</html>
