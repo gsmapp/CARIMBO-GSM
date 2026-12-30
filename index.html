@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>CARIMBO GSM</title>
+  <title>Trodat Stamp PDF Studio — PWA</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#e2003c" />
   <!-- Tailwind CSS -->
@@ -128,7 +128,10 @@
 
         <div class="space-y-1.5">
           <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Texto / Ação</label>
-          <input type="text" id="stampText" value="RECEBIDO" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs" placeholder="Ex: PAGO, CONFERIDO..." />
+          <div class="flex gap-1.5">
+            <input type="text" id="stampText" value="RECEBIDO" class="flex-1 min-w-0 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs cursor-pointer" placeholder="Clique para escolher ou digitar..." />
+            <button type="button" id="btnOpenStampTextModal" class="bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg px-2.5 py-2 text-xs shrink-0" title="Abrir lista de textos prontos">📋</button>
+          </div>
           <div class="flex items-center gap-2 text-xs pt-1">
             <input type="checkbox" id="stampIncludeDate" checked class="accent-[#e2003c] w-4 h-4" />
             <label for="stampIncludeDate">Incluir data de hoje</label>
@@ -233,6 +236,29 @@
         </div>
       </div>
     </main>
+  </div>
+
+  <!-- Modal Lista Fixa de Textos do Carimbo -->
+  <div id="stampTextModal" class="fixed inset-0 bg-black/75 z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+      <div class="px-4 py-3 border-b border-slate-700 flex items-center justify-between shrink-0">
+        <h2 class="text-sm font-bold text-white">Texto do Carimbo</h2>
+        <button type="button" id="btnCloseStampTextModal" class="text-slate-400 hover:text-white text-xl leading-none px-1">&times;</button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto flex-1">
+        <div class="space-y-1.5">
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block">Digite qualquer texto personalizado</label>
+          <div class="flex gap-2">
+            <input type="text" id="modalCustomStampText" class="flex-1 bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-xs text-white" placeholder="Ex: CONFORME, PROTOCOLADO..." />
+            <button type="button" id="btnApplyCustomText" class="bg-[#e2003c] hover:bg-rose-700 text-white text-xs font-semibold px-3 py-2 rounded-lg shrink-0">Usar</button>
+          </div>
+        </div>
+        <div class="pt-2 border-t border-slate-800">
+          <label class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold block mb-2">Ou escolha da lista (ordem alfabética)</label>
+          <div id="presetStampTextsList" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script>
@@ -385,13 +411,19 @@
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const baseSize = Math.max(18, Math.min(canvas.width * 0.14, canvas.height * 0.32));
+      // Fonte aumentada com ajuste automático caso o texto seja longo
+      let baseSize = Math.max(24, Math.min(canvas.width * 0.18, canvas.height * 0.40));
       ctx.font = `bold ${baseSize}px sans-serif`;
-      ctx.fillText(text, canvas.width/2, showDate ? canvas.height * 0.42 : canvas.height * 0.5);
+      const maxTextWidth = canvas.width - (pad * 2 + 24);
+      while (ctx.measureText(text).width > maxTextWidth && baseSize > 14) {
+        baseSize -= 1;
+        ctx.font = `bold ${baseSize}px sans-serif`;
+      }
+      ctx.fillText(text, canvas.width/2, showDate ? canvas.height * 0.40 : canvas.height * 0.5);
 
       if (showDate) {
-        ctx.font = `600 ${Math.max(12, baseSize * 0.55)}px monospace`;
-        ctx.fillText(dateStr, canvas.width/2, canvas.height * 0.68);
+        ctx.font = `600 ${Math.max(14, baseSize * 0.56)}px monospace`;
+        ctx.fillText(dateStr, canvas.width/2, canvas.height * 0.70);
       }
       return { dataUrl: canvas.toDataURL('image/png'), width: item.w * 3.8, height: item.h * 3.8 };
     }
@@ -828,6 +860,68 @@
         document.getElementById('driveStatus').textContent = 'Erro ao enviar para o Drive.';
       }
     };
+
+    // =========================================================================
+    // MODAL DE TEXTO FIXO DO CARIMBO (ORDEM ALFABÉTICA, SEM REPETIÇÕES)
+    // =========================================================================
+    const PRESET_STAMP_TEXTS_RAW = [
+      'PAGO', 'RECEBIDO', 'CONFERIDO', 'ENTREGUE', 'LANÇADO', 'CÓPIA',
+      'URGENTE', 'EM BRANCO', 'CANCELADO', 'APROVADO', 'REPROVADO', 'ANULADO',
+      'ARQUIVADO', 'LIBERADO', 'DISPENSADO', 'IMPRESSO', 'ESCANEADO', '2ª VIA',
+      'OK', 'BAIXADO', 'FATURADO'
+    ];
+    const PRESET_STAMP_TEXTS = Array.from(new Set(PRESET_STAMP_TEXTS_RAW.map(t => t.trim().toUpperCase())))
+      .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+
+    const stampTextInput = document.getElementById('stampText');
+    const stampTextModal = document.getElementById('stampTextModal');
+    const modalCustomInput = document.getElementById('modalCustomStampText');
+    const presetListEl = document.getElementById('presetStampTextsList');
+
+    function renderPresetTexts() {
+      presetListEl.innerHTML = '';
+      PRESET_STAMP_TEXTS.forEach(word => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'bg-slate-800 hover:bg-[#e2003c] border border-slate-700 hover:border-[#e2003c] text-slate-100 text-[11px] font-semibold py-2 px-2 rounded-lg transition text-center';
+        btn.textContent = word;
+        btn.onclick = () => {
+          stampTextInput.value = word;
+          closeStampTextModal();
+        };
+        presetListEl.appendChild(btn);
+      });
+    }
+
+    function openStampTextModal() {
+      modalCustomInput.value = stampTextInput.value;
+      stampTextModal.classList.remove('hidden');
+      setTimeout(() => modalCustomInput.focus(), 50);
+    }
+
+    function closeStampTextModal() {
+      stampTextModal.classList.add('hidden');
+    }
+
+    renderPresetTexts();
+    stampTextInput.addEventListener('click', openStampTextModal);
+    document.getElementById('btnOpenStampTextModal').addEventListener('click', openStampTextModal);
+    document.getElementById('btnCloseStampTextModal').addEventListener('click', closeStampTextModal);
+    stampTextModal.addEventListener('click', (e) => {
+      if (e.target === stampTextModal) closeStampTextModal();
+    });
+    document.getElementById('btnApplyCustomText').addEventListener('click', () => {
+      const val = modalCustomInput.value.trim();
+      if (val) stampTextInput.value = val.toUpperCase();
+      closeStampTextModal();
+    });
+    modalCustomInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        const val = modalCustomInput.value.trim();
+        if (val) stampTextInput.value = val.toUpperCase();
+        closeStampTextModal();
+      }
+    });
   </script>
 </body>
 </html>
