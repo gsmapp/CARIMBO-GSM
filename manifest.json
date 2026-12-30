@@ -1,6 +1,6 @@
 {
   "name": "Carimbo GSM",
-  "short_name": "CarimboGSM",
+  "short_name": "Carimbo GSM",
   "description": "Aplique carimbos padrão Trodat e assinaturas em qualquer PDF com integração ao Google Drive.",
   "start_url": "./index.html",
   "display": "standalone",
