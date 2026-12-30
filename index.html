@@ -3,11 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Carimbo GSM — PWA</title>
+  <title>Trodat Stamp PDF Studio — PWA</title>
   <link rel="manifest" href="manifest.json" />
   <meta name="theme-color" content="#e2003c" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
-  <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png" />
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- PDF.js -->
@@ -188,6 +186,7 @@
             <span class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Meus PDFs no Drive</span>
             <button id="btnRefreshDrive" class="text-xs text-blue-400 hover:text-blue-300 disabled:opacity-40" disabled>↻ Atualizar</button>
           </div>
+          <input type="text" id="driveSearchInput" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs disabled:opacity-40" placeholder="🔍 Filtrar por nome do PDF..." disabled />
           <div id="driveFilesList" class="space-y-1.5 max-h-60 overflow-y-auto">
             <p class="text-[11px] text-slate-500 text-center py-4">Conecte sua conta para listar arquivos.</p>
           </div>
@@ -727,21 +726,37 @@
           state.driveAccessToken = resp.access_token;
           document.getElementById('driveStatus').textContent = 'Status: Conectado ao Google Drive ✅';
           document.getElementById('btnRefreshDrive').disabled = false;
+          document.getElementById('driveSearchInput').disabled = false;
           listDrivePdfs();
         }
       });
-      tokenClient.requestAccessToken({ prompt: 'consent' });
+      // Limpa token e lista anterior antes de autenticar novamente
+      state.driveAccessToken = null;
+      document.getElementById('driveFilesList').innerHTML = '';
+      document.getElementById('btnRefreshDrive').disabled = true;
+      document.getElementById('driveSearchInput').disabled = true;
+      tokenClient.requestAccessToken({ prompt: 'select_account consent' });
     };
 
     document.getElementById('btnRefreshDrive').onclick = listDrivePdfs;
+    let driveSearchTimer = null;
+    document.getElementById('driveSearchInput').oninput = () => {
+      clearTimeout(driveSearchTimer);
+      driveSearchTimer = setTimeout(listDrivePdfs, 350);
+    };
 
     async function listDrivePdfs() {
       if (!state.driveAccessToken) return;
       const listEl = document.getElementById('driveFilesList');
       listEl.innerHTML = '<p class="text-[11px] text-slate-400 text-center py-3">Carregando PDFs...</p>';
 
-      const q = encodeURIComponent("mimeType='application/pdf' and trashed=false");
-      const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&pageSize=20&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc`, {
+      const searchTerm = document.getElementById('driveSearchInput').value.trim().replace(/'/g, "\\'");
+      let query = "mimeType='application/pdf' and trashed=false and 'me' in owners";
+      if (searchTerm) {
+        query += ` and name contains '${searchTerm}'`;
+      }
+      const q = encodeURIComponent(query);
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${q}&corpora=user&includeItemsFromAllDrives=false&supportsAllDrives=false&pageSize=30&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc`, {
         headers: { Authorization: 'Bearer ' + state.driveAccessToken }
       });
 
