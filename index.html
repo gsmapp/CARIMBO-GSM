@@ -16,7 +16,8 @@
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     body { background: #0f172a; color: #f8fafc; font-family: system-ui, -apple-system, sans-serif; overscroll-behavior: none; }
-    .pdf-stage { position: relative; display: inline-block; box-shadow: 0 20px 50px rgba(0,0,0,0.6); background: #fff; user-select: none; -webkit-user-select: none; }
+    .pdf-stage { position: relative; display: inline-block; box-shadow: 0 20px 50px rgba(0,0,0,0.6); background: #fff; user-select: none; -webkit-user-select: none; max-width: 100%; }
+    #pdfCanvas { display: block; max-width: 100%; height: auto; }
     .stamp-overlay {
       position: absolute;
       cursor: move;
@@ -92,6 +93,11 @@
 
     <!-- Left Sidebar (Drawer no Mobile / Fixo no Desktop) -->
     <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-[85vw] max-w-xs lg:w-80 bg-slate-900 border-r border-slate-700 flex flex-col shrink-0 transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-in-out">
+      <!-- Mobile Drawer Header -->
+      <div class="flex lg:hidden items-center justify-between px-3 py-2.5 border-b border-slate-700 bg-slate-900 shrink-0">
+        <span class="text-xs font-bold text-white">Menu de Carimbos</span>
+        <button type="button" id="btnCloseSidebarMobile" class="text-slate-300 hover:text-white bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-600 text-xs font-semibold">✕ Fechar</button>
+      </div>
       <!-- Tabs -->
       <div class="grid grid-cols-3 border-b border-slate-700 text-xs font-medium shrink-0">
         <button data-tab="catalog" class="tab-btn py-3 border-b-2 border-[#e2003c] text-white">Carimbos</button>
@@ -223,7 +229,7 @@
       </div>
 
       <!-- PDF Viewport -->
-      <div class="flex-1 overflow-auto flex items-start justify-center p-3 sm:p-6">
+      <div class="flex-1 overflow-auto flex items-start justify-center p-2 sm:p-6 w-full relative z-10">
         <div id="emptyState" class="text-center mt-20 px-4 space-y-2 text-slate-400">
           <div class="text-5xl">📄</div>
           <p class="text-sm font-medium text-slate-300">Suba um arquivo PDF ou puxe do Google Drive</p>
@@ -321,6 +327,8 @@
       if (sidebar.classList.contains('-translate-x-full')) openSidebar(); else closeSidebar();
     };
     backdrop.onclick = closeSidebar;
+    const btnCloseSidebarMobile = document.getElementById('btnCloseSidebarMobile');
+    if (btnCloseSidebarMobile) btnCloseSidebarMobile.onclick = closeSidebar;
 
     // Paleta de Cores
     const paletteEl = document.getElementById('colorPalette');
@@ -520,6 +528,7 @@
       if (!file) return;
       const buf = await file.arrayBuffer();
       await loadPdfFromBytes(buf, file.name);
+      if (window.innerWidth < 1024) closeSidebar();
     };
 
     async function renderPage() {
@@ -698,12 +707,15 @@
       const pdfDoc = await PDFDocument.load(state.pdfBytes);
       const pages = pdfDoc.getPages();
       const canvas = document.getElementById('pdfCanvas');
+      const rect = canvas.getBoundingClientRect();
+      const viewW = rect.width || canvas.width;
+      const viewH = rect.height || canvas.height;
 
       for (const s of state.stamps) {
         const page = pages[s.page - 1];
         const { width: pW, height: pH } = page.getSize();
-        const scaleX = pW / canvas.width;
-        const scaleY = pH / canvas.height;
+        const scaleX = pW / viewW;
+        const scaleY = pH / viewH;
 
         const pngImage = await pdfDoc.embedPng(s.dataUrl);
         const w = s.width * scaleX;
@@ -868,7 +880,7 @@
       'PAGO', 'RECEBIDO', 'CONFERIDO', 'ENTREGUE', 'LANÇADO', 'CÓPIA',
       'URGENTE', 'EM BRANCO', 'CANCELADO', 'APROVADO', 'REPROVADO', 'ANULADO',
       'ARQUIVADO', 'LIBERADO', 'DISPENSADO', 'IMPRESSO', 'ESCANEADO', '2ª VIA',
-      'OK', 'BAIXADO', 'FATURADO', 'EXECUTADO'
+      'OK', 'BAIXADO', 'FATURADO'
     ];
     const PRESET_STAMP_TEXTS = Array.from(new Set(PRESET_STAMP_TEXTS_RAW.map(t => t.trim().toUpperCase())))
       .sort((a, b) => a.localeCompare(b, 'pt-BR'));
